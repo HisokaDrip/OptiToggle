@@ -338,7 +338,7 @@
           <Image x:Name="BrandLogoImg" Width="34" Height="34" DockPanel.Dock="Left" RenderOptions.BitmapScalingMode="HighQuality"/>
           <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
             <TextBlock Text="OPTITOGGLE" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource TextMain}"/>
-            <TextBlock x:Name="RailSubtitle" Text="v2.5 · Precision Tuner" FontSize="11" Foreground="{StaticResource TextDim}" Margin="0,1,0,0"/>
+            <TextBlock x:Name="RailSubtitle" Text="v2.5.1 · Precision Tuner" FontSize="11" Foreground="{StaticResource TextDim}" Margin="0,1,0,0"/>
           </StackPanel>
         </DockPanel>
 

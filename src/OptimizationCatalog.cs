@@ -504,14 +504,14 @@ namespace OptiToggle
                 "disable_telemetry_tasks",
                 "Disable Telemetry & Compatibility Appraiser Tasks",
                 TweakCategory.PrivacyTelemetry,
-                "Disables Microsoft Compatibility Appraiser, MareBackup, PcaPatchDbTask, SdbinstMergeDbTask, Consolidator, and UsbCeip.",
+                "Disables Microsoft Compatibility Appraiser, MareBackup, PcaPatchDbTask, Consolidator, and UsbCeip.",
                 "Stops periodic background drive/app telemetry scans (tasks absent on this Windows build are automatically skipped).",
                 ApplyImpact.Instant, RiskLevel.Safe, true, true, true, null));
             items[items.Count - 1].TaskActions.Add(new ScheduledTaskSpec { FullTaskPath = @"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser", DisableTarget = true });
             items[items.Count - 1].TaskActions.Add(new ScheduledTaskSpec { FullTaskPath = @"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp", DisableTarget = true });
             items[items.Count - 1].TaskActions.Add(new ScheduledTaskSpec { FullTaskPath = @"\Microsoft\Windows\Application Experience\MareBackup", DisableTarget = true });
             items[items.Count - 1].TaskActions.Add(new ScheduledTaskSpec { FullTaskPath = @"\Microsoft\Windows\Application Experience\PcaPatchDbTask", DisableTarget = true });
-            items[items.Count - 1].TaskActions.Add(new ScheduledTaskSpec { FullTaskPath = @"\Microsoft\Windows\Application Experience\SdbinstMergeDbTask", DisableTarget = true });
+            // Not SdbinstMergeDbTask: Windows denies access to it even for administrators, and it sends nothing.
             items[items.Count - 1].TaskActions.Add(new ScheduledTaskSpec { FullTaskPath = @"\Microsoft\Windows\Customer Experience Improvement Program\Consolidator", DisableTarget = true });
             items[items.Count - 1].TaskActions.Add(new ScheduledTaskSpec { FullTaskPath = @"\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip", DisableTarget = true });
 

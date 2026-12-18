@@ -19,6 +19,9 @@ namespace OptiToggle
         private string _cachedActiveSchemeGuid;
         private Dictionary<string, int> _cachedFsutilModes;
 
+        // Unit tests answer commands here instead of running them.
+        public static Func<string, string, string> CommandOverride;
+
         public void InvalidateCaches()
         {
             _cachedTaskEnabled = null;
@@ -168,6 +171,7 @@ namespace OptiToggle
 
             int totalChecks = 0;
             int matchedOptimized = 0;
+            int overriddenByMode = 0;
             List<string> liveParts = new List<string>();
 
             try
@@ -221,6 +225,8 @@ namespace OptiToggle
 
                 // 3. Power settings checks (using /qh so hidden settings like EPP & Core Parking are visible!)
                 // Only count GUIDs exposed on this CPU/firmware so non-hybrid, AMD, or desktop CPUs evaluate accurately.
+                // A power mode such as Best performance replaces the plan's value for settings it defines: those don't count as optimized.
+                Guid powerMode = item.PowerActions.Count > 0 ? PowerMode.InForce(GetActivePowerSchemeGuid()) : PowerMode.Balanced;
                 for (int i = 0; i < item.PowerActions.Count; i++)
                 {
                     PowerSettingSpec spec = item.PowerActions[i];
@@ -229,16 +235,20 @@ namespace OptiToggle
                     {
                         totalChecks++;
                         bool isOpt = (ac == spec.TargetAcValue) && (spec.SetAcOnly || dc == spec.TargetDcValue);
-                        if (isOpt) matchedOptimized++;
+                        bool overridden = PowerMode.Overrides(powerMode, spec);
+                        if (overridden) res.OverridingPowerMode = PowerMode.Name(powerMode);
+                        if (isOpt && overridden) overriddenByMode++;
+                        else if (isOpt) matchedOptimized++;
                         string baselineDesc = "(not yet modified)";
                         if (saved != null)
                         {
                             PowerBaseline pb = FindPowerBaseline(saved, spec.UniqueKey());
                             if (pb != null) baselineDesc = string.Format("AC={0}, DC={1}", pb.OriginalAcValue, pb.OriginalDcValue);
                         }
+                        string modeDesc = overridden ? string.Format("{0} (power mode overrides to {1})", ac, PowerMode.ReadModeValue(powerMode, spec)) : ac.ToString(CultureInfo.InvariantCulture);
                         res.DetailLines.Add(string.Format("[PowerCfg] {0} | Live: AC={1}, DC={2} | Optimized: AC={3} | Baseline: {4}",
-                            spec.SettingGuid, ac, dc, spec.TargetAcValue, baselineDesc));
-                        if (i < 2) liveParts.Add("AC=" + ac);
+                            spec.SettingGuid, modeDesc, dc, spec.TargetAcValue, baselineDesc));
+                        if (i < 2) liveParts.Add("AC=" + modeDesc);
                     }
                     else
                     {
@@ -246,6 +256,8 @@ namespace OptiToggle
                     }
                 }
                 if (item.PowerActions.Count > 0 && totalChecks == 0) liveParts.Add("N/A on this CPU");
+                if (res.OverridingPowerMode != null)
+                    res.DetailLines.Insert(0, string.Format("[PowerMode] Windows' \"{0}\" mode overrides this tweak while plugged in. Apply also switches the mode to Balanced; Toggle Back puts it back.", res.OverridingPowerMode));
 
                 // 4. Scheduled task checks (skip tasks absent on this Windows edition)
                 for (int i = 0; i < item.TaskActions.Count; i++)
@@ -333,7 +345,7 @@ namespace OptiToggle
 
                 if (totalChecks == 0) res.Status = OptimizationStatus.NotApplicable;
                 else if (matchedOptimized == totalChecks) res.Status = OptimizationStatus.Optimized;
-                else if (matchedOptimized > 0) res.Status = OptimizationStatus.Partial;
+                else if (matchedOptimized > 0 || overriddenByMode > 0) res.Status = OptimizationStatus.Partial;
                 else res.Status = OptimizationStatus.Default;
 
                 res.LiveSummary = string.Join(", ", liveParts.ToArray());
@@ -504,6 +516,13 @@ namespace OptiToggle
                 }
             }
             return _cachedTaskEnabled.ContainsKey(fullTaskPath) ? (bool?)_cachedTaskEnabled[fullTaskPath] : null;
+        }
+
+        /// <summary>False when schtasks gave no list at all, so "not found" can't be trusted.</summary>
+        public bool CanReadScheduledTasks()
+        {
+            IsScheduledTaskEnabled("");
+            return _cachedTaskEnabled.Count > 0;
         }
 
         public int ReadFsutilBehavior(string behaviorKey)
@@ -719,6 +738,7 @@ namespace OptiToggle
 
         public static string RunCommandCapture(string fileName, string args)
         {
+            if (CommandOverride != null) return CommandOverride(fileName, args);
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();

@@ -182,6 +182,7 @@ namespace OptiToggle
         public bool HasSavedBaseline { get; set; }
         public string LiveSummary { get; set; }
         public string BaselineSummary { get; set; }
+        public string OverridingPowerMode { get; set; } // name of the Windows power mode that cancels this tweak, or null
         public List<string> DetailLines { get; set; }
         public string ErrorMessage { get; set; }
 
@@ -247,6 +248,7 @@ namespace OptiToggle
         public List<TaskBaseline> TaskItems { get; set; }
         public List<FsutilBaseline> FsutilItems { get; set; }
         public PowerPlanBaseline PowerPlanItem { get; set; }
+        public string OriginalPowerModeGuid { get; set; } // set only when this tweak moved the Windows power mode out of its way
 
         public OptimizationBaseline()
         {

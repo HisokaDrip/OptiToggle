@@ -34,6 +34,15 @@ namespace OptiToggle
                 return Fail("Administrator privileges required. Click 'Relaunch as Admin' at the top.");
             }
 
+            if (item.TaskActions.Count > 0) _probe.InvalidateCaches(); // decide on the tasks' state now, not at the last scan
+
+            // A power mode such as Best performance can cancel what this tweak writes, so it has to move out of the way too.
+            Guid modeInTheWay = FindPowerModeInTheWay(item);
+            if (modeInTheWay != PowerMode.Balanced && PowerMode.OnBattery())
+            {
+                return Fail("Plug in the charger first. Windows' \"" + PowerMode.Name(modeInTheWay) + "\" mode overrides this tweak, and it can only be changed while plugged in.");
+            }
+
             BaselineStore store = _baselineService.LoadStore();
             bool capturedNewBaseline = false;
             if (!store.Baselines.ContainsKey(item.Id))
@@ -87,15 +96,22 @@ namespace OptiToggle
                         }
                     }
                     if (anyPowerWritten) RunChecked("powercfg", "/SETACTIVE SCHEME_CURRENT");
+                    if (modeInTheWay != PowerMode.Balanced)
+                    {
+                        OptimizationBaseline owner = store.Baselines[item.Id];
+                        if (string.IsNullOrEmpty(owner.OriginalPowerModeGuid))
+                        {
+                            owner.OriginalPowerModeGuid = modeInTheWay.ToString();
+                            _baselineService.SaveStore(store);
+                        }
+                        PowerMode.Write(PowerMode.Balanced);
+                    }
                 }
 
                 for (int i = 0; i < item.TaskActions.Count; i++)
                 {
                     ScheduledTaskSpec spec = item.TaskActions[i];
-                    if (!_probe.IsScheduledTaskEnabled(spec.FullTaskPath).HasValue) continue;
-                    string flag = spec.DisableTarget ? "/DISABLE" : "/ENABLE";
-                    RunChecked("schtasks", string.Format("/Change /TN \"{0}\" {1}", spec.FullTaskPath, flag));
-                    anyChangeWritten = true;
+                    if (SetTaskEnabled(spec.FullTaskPath, !spec.DisableTarget)) anyChangeWritten = true;
                 }
 
                 for (int i = 0; i < item.FsutilActions.Count; i++)
@@ -138,6 +154,8 @@ namespace OptiToggle
                     NativeWin32.BroadcastEnvironmentChange("intl");
                 }
 
+                string modeNote = modeInTheWay == PowerMode.Balanced ? "" :
+                    " Windows power mode: " + PowerMode.Name(modeInTheWay) + " -> Balanced, because it overrides this tweak.";
                 _probe.InvalidateCaches();
                 _baselineService.AppendHistory(new HistoryRecord
                 {
@@ -145,10 +163,10 @@ namespace OptiToggle
                     Title = item.Title,
                     Action = "Applied",
                     Success = true,
-                    Details = "Applied optimization with baseline preserved."
+                    Details = "Applied optimization with baseline preserved." + modeNote
                 });
 
-                return Ok("Applied: " + item.Title);
+                return Ok("Applied: " + item.Title + (modeNote.Length > 0 ? "." + modeNote : ""));
             }
             catch (Exception ex)
             {
@@ -178,6 +196,7 @@ namespace OptiToggle
                 return Fail("Administrator privileges required to toggle this optimization backward.");
             }
 
+            if (item.TaskActions.Count > 0) _probe.InvalidateCaches();
             BaselineStore store = _baselineService.LoadStore();
             OptimizationBaseline saved = store.Baselines.ContainsKey(item.Id) ? store.Baselines[item.Id] : null;
             bool touchedHkcu = false;
@@ -186,6 +205,8 @@ namespace OptiToggle
             {
                 if (saved != null)
                 {
+                    RestorePowerMode(item, saved, store); // first: if Windows refuses it, nothing else has changed and Toggle Back can be retried
+
                     for (int i = 0; i < saved.RegistryItems.Count; i++)
                     {
                         RegistryBaseline rb = saved.RegistryItems[i];
@@ -222,7 +243,7 @@ namespace OptiToggle
                     for (int i = 0; i < saved.TaskItems.Count; i++)
                     {
                         TaskBaseline tb = saved.TaskItems[i];
-                        RunChecked("schtasks", string.Format("/Change /TN \"{0}\" {1}", tb.FullTaskPath, tb.WasEnabled ? "/ENABLE" : "/DISABLE"));
+                        SetTaskEnabled(tb.FullTaskPath, tb.WasEnabled);
                     }
 
                     for (int i = 0; i < saved.FsutilItems.Count; i++)
@@ -278,7 +299,7 @@ namespace OptiToggle
 
                     for (int i = 0; i < item.TaskActions.Count; i++)
                     {
-                        RunChecked("schtasks", string.Format("/Change /TN \"{0}\" /ENABLE", item.TaskActions[i].FullTaskPath));
+                        SetTaskEnabled(item.TaskActions[i].FullTaskPath, true);
                     }
 
                     for (int i = 0; i < item.FsutilActions.Count; i++)
@@ -335,6 +356,60 @@ namespace OptiToggle
                 });
                 return Fail(ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Writes only a real change and skips tasks this PC doesn't have. Windows protects some tasks even from administrators,
+        /// so toggling back must not fail on one that never changed.
+        /// </summary>
+        private bool SetTaskEnabled(string fullTaskPath, bool enabled)
+        {
+            if (!_probe.CanReadScheduledTasks()) throw new InvalidOperationException("Windows didn't return the list of scheduled tasks. Try again.");
+            bool? now = _probe.IsScheduledTaskEnabled(fullTaskPath);
+            if (!now.HasValue || now.Value == enabled) return false;
+            RunChecked("schtasks", string.Format("/Change /TN \"{0}\" {1}", fullTaskPath, enabled ? "/ENABLE" : "/DISABLE"));
+            return true;
+        }
+
+        /// <summary>The power mode that would cancel this tweak, or Balanced when nothing is in the way.</summary>
+        private Guid FindPowerModeInTheWay(OptimizationItem item)
+        {
+            if (item.PowerActions.Count == 0) return PowerMode.Balanced;
+            Guid mode = PowerMode.InForce(_probe.GetActivePowerSchemeGuid());
+            return IsOverriddenBy(item, mode) ? mode : PowerMode.Balanced;
+        }
+
+        private bool IsOverriddenBy(OptimizationItem item, Guid mode)
+        {
+            for (int i = 0; i < item.PowerActions.Count; i++)
+            {
+                PowerSettingSpec spec = item.PowerActions[i];
+                int ac, dc;
+                if (PowerMode.Overrides(mode, spec) && _probe.ReadCurrentPowerSetting(spec.SubgroupGuid, spec.SettingGuid, out ac, out dc)) return true;
+            }
+            return false;
+        }
+
+        private void RestorePowerMode(OptimizationItem item, OptimizationBaseline saved, BaselineStore store)
+        {
+            Guid mode;
+            if (!Guid.TryParse(saved.OriginalPowerModeGuid, out mode) || mode == PowerMode.Balanced) return;
+            if (PowerMode.ReadPluggedIn() != PowerMode.Balanced) return; // changed in Windows since: keep that choice
+
+            // Another applied tweak may still need this mode out of the way. Then its baseline takes over putting it back.
+            List<OptimizationItem> catalog = OptimizationCatalog.GetAll();
+            for (int i = 0; i < catalog.Count; i++)
+            {
+                OptimizationItem other = catalog[i];
+                if (string.Equals(other.Id, item.Id, StringComparison.OrdinalIgnoreCase) || !store.Baselines.ContainsKey(other.Id)) continue;
+                if (!IsOverriddenBy(other, mode) || _probe.ProbeItem(other, null).Status != OptimizationStatus.Optimized) continue;
+                store.Baselines[other.Id].OriginalPowerModeGuid = mode.ToString(); // saved together with this tweak's removal
+                return;
+            }
+
+            if (PowerMode.OnBattery())
+                throw new InvalidOperationException("Plug in the charger first. Toggling this back also puts the plugged-in power mode back to \"" + PowerMode.Name(mode) + "\".");
+            PowerMode.Write(mode);
         }
 
         public ActionOutcome SetStartupEnabled(StartupAppItem app, bool enabled)
@@ -639,6 +714,11 @@ namespace OptiToggle
 
         private static void RunChecked(string fileName, string args)
         {
+            if (SystemProbe.CommandOverride != null)
+            {
+                SystemProbe.CommandOverride(fileName, args);
+                return;
+            }
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = fileName;
             psi.Arguments = args;

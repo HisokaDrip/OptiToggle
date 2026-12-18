@@ -742,7 +742,7 @@ namespace OptiToggle
 
             StackPanel right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             bool isNa = probe.Status == OptimizationStatus.NotApplicable;
-            string stateLabel = isOpt ? "Active" : isNa ? "N/A" : probe.Status == OptimizationStatus.Partial ? "Partial" : item.Impact == ApplyImpact.Reboot ? "Reboot" : "Stock";
+            string stateLabel = isOpt ? "Active" : isNa ? "N/A" : probe.Status == OptimizationStatus.Partial ? (probe.OverridingPowerMode != null ? "Overridden" : "Partial") : item.Impact == ApplyImpact.Reboot ? "Reboot" : "Stock";
             right.Children.Add(new TextBlock
             {
                 Text = stateLabel,
@@ -1460,6 +1460,8 @@ namespace OptiToggle
             }
 
             List<string> lines = todo.Select(t => "• " + t.Title + (t.Impact == ApplyImpact.Reboot ? "  (Reboot)" : "")).ToList();
+            string modeInTheWay = todo.Select(t => _probeResults.ContainsKey(t.Id) ? _probeResults[t.Id].OverridingPowerMode : null).FirstOrDefault(m => m != null);
+            if (modeInTheWay != null) lines.Add("Windows power mode (plugged in): " + modeInTheWay + " -> Balanced, because it overrides these CPU tweaks. Undo puts it back.");
             if (needAdmin > 0) lines.Add("• Skipped: " + needAdmin + " tweaks require Administrator");
 
             OpenModal(
@@ -1522,9 +1524,11 @@ namespace OptiToggle
                     ThreadPool.QueueUserWorkItem(delegate
                     {
                         int ok = 0, fail = 0;
+                        string lastError = "";
                         for (int i = 0; i < items.Count; i++)
                         {
-                            if (_engine.Restore(items[i]).Success) ok++; else fail++;
+                            ActionOutcome r = _engine.Restore(items[i]);
+                            if (r.Success) ok++; else { fail++; lastError = r.Message; }
                             int pct = (int)Math.Round((i + 1) * 100.0 / Math.Max(1, items.Count));
                             Dispatcher.BeginInvoke(new Action(delegate { _modalProgress.Value = pct; }));
                         }
@@ -1532,7 +1536,7 @@ namespace OptiToggle
                         {
                             _modalBusy = false;
                             CloseModal();
-                            SetToast("Reverted " + ok + " settings to stock baseline" + (fail > 0 ? " (" + fail + " needed Admin)." : "."), fail > 0 ? "StatusWarn" : "StatusOk");
+                            SetToast("Reverted " + ok + " settings to stock baseline" + (fail > 0 ? " (" + fail + " failed: " + lastError + ")" : "."), fail > 0 ? "StatusWarn" : "StatusOk");
                             RefreshAllAsync();
                         }));
                     });
