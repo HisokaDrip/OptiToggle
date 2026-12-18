@@ -22,6 +22,7 @@ $xamlPath = Join-Path $root "src\MainWindow.xaml"
 $sources = @(
     (Join-Path $root "src\Models.cs"),
     (Join-Path $root "src\NativeWin32.cs"),
+    (Join-Path $root "src\PowerMode.cs"),
     (Join-Path $root "src\BaselineService.cs"),
     (Join-Path $root "src\SystemProbe.cs"),
     (Join-Path $root "src\SystemAudit.cs"),
@@ -66,6 +67,7 @@ if ($RunTests) {
     $testSources = @(
         (Join-Path $root "src\Models.cs"),
         (Join-Path $root "src\NativeWin32.cs"),
+        (Join-Path $root "src\PowerMode.cs"),
         (Join-Path $root "src\BaselineService.cs"),
         (Join-Path $root "src\SystemProbe.cs"),
         (Join-Path $root "src\SystemAudit.cs"),
